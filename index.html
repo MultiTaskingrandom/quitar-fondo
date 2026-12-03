@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quitar fondo</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #fff; --text: #1d2330; --muted: #6b7280;
+    --border: #d9dde3; --accent: #2563eb; --accent-text: #fff; --check: #e5e7eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --panel: #1d2128; --text: #e7e9ee; --muted: #9aa1ad;
+      --border: #333944; --accent: #4f8cff; --accent-text: #fff; --check: #2a2f38;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, Segoe UI, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: var(--muted); }
+  #drop {
+    border: 2px dashed var(--border); border-radius: 12px; background: var(--panel);
+    padding: 32px 16px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  #drop.over { border-color: var(--accent); }
+  #drop strong { display: block; font-size: 1.1rem; margin-bottom: 6px; }
+  #drop span { color: var(--muted); font-size: .9rem; }
+  kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-size: .85em; background: var(--bg); }
+  #status { margin: 16px 0; min-height: 1.4em; color: var(--muted); }
+  #status.error { color: #dc2626; }
+  progress { width: 100%; height: 8px; display: none; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .card h2 { font-size: .95rem; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
+  .view {
+    min-height: 220px; border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .checker {
+    background-color: var(--panel);
+    background-image:
+      linear-gradient(45deg, var(--check) 25%, transparent 25%), linear-gradient(-45deg, var(--check) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, var(--check) 75%), linear-gradient(-45deg, transparent 75%, var(--check) 75%);
+    background-size: 20px 20px; background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  }
+  .view img { max-width: 100%; max-height: 60vh; display: block; }
+  .view .empty { color: var(--muted); font-size: .9rem; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  button {
+    font: inherit; border: 1px solid var(--border); background: var(--panel); color: var(--text);
+    padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button:disabled { opacity: .45; cursor: default; }
+  .bgpick { display: flex; gap: 6px; align-items: center; margin-left: auto; font-size: .85rem; color: var(--muted); }
+  .bgpick button { width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Quitar fondo de imágenes</h1>
+  <p class="sub">Todo se procesa en tu navegador: la imagen no se sube a ningún servidor.</p>
+
+  <div id="drop" tabindex="0">
+    <strong>Pegá una imagen con <kbd>Ctrl</kbd> + <kbd>V</kbd></strong>
+    <span>o arrastrala acá, o hacé clic para elegir un archivo</span>
+    <input type="file" id="file" accept="image/*" hidden>
+  </div>
+
+  <div id="status"></div>
+  <progress id="progress" max="1" value="0"></progress>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Original</h2>
+      <div class="view" id="origView"><span class="empty">Sin imagen</span></div>
+    </div>
+    <div class="card">
+      <h2>Sin fondo</h2>
+      <div class="view checker" id="resView"><span class="empty">El resultado aparece acá</span></div>
+      <div class="actions">
+        <button class="primary" id="btnDownload" disabled>Descargar PNG</button>
+        <button id="btnCopy" disabled>Copiar</button>
+        <div class="bgpick">Fondo de vista:
+          <button title="Cuadriculado" data-bg="checker" class="checker"></button>
+          <button title="Blanco" data-bg="#ffffff" style="background:#fff"></button>
+          <button title="Negro" data-bg="#000000" style="background:#000"></button>
+          <button title="Verde" data-bg="#22c55e" style="background:#22c55e"></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+  import { removeBackground, preload } from "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm";
+
+  const $ = (id) => document.getElementById(id);
+  const drop = $("drop"), fileInput = $("file"), status = $("status"), progress = $("progress");
+  const origView = $("origView"), resView = $("resView");
+  const btnDownload = $("btnDownload"), btnCopy = $("btnCopy");
+
+  let resultBlob = null, busy = false, fileName = "imagen";
+
+  const config = {
+    output: { format: "image/png" },
+    progress: (key, current, total) => {
+      if (key.startsWith("fetch:")) {
+        progress.style.display = "block";
+        progress.value = total ? current / total : 0;
+        setStatus("Descargando el modelo (solo la primera vez)…");
+      }
+    },
+  };
+
+  function setStatus(msg, isError = false) {
+    status.textContent = msg;
+    status.classList.toggle("error", isError);
+  }
+
+  function showImg(container, url) {
+    container.innerHTML = "";
+    const img = new Image();
+    img.src = url;
+    container.appendChild(img);
+  }
+
+  async function process(blob, name) {
+    if (busy) return;
+    if (!blob || !blob.type.startsWith("image/")) {
+      setStatus("Eso no es una imagen.", true);
+      return;
+    }
+    busy = true;
+    fileName = (name || "imagen").replace(/\.[^.]+$/, "");
+    resultBlob = null;
+    btnDownload.disabled = btnCopy.disabled = true;
+    showImg(origView, URL.createObjectURL(blob));
+    resView.innerHTML = '<span class="empty">Procesando…</span>';
+    setStatus("Quitando el fondo…");
+    const t0 = performance.now();
+    try {
+      resultBlob = await removeBackground(blob, config);
+      showImg(resView, URL.createObjectURL(resultBlob));
+      btnDownload.disabled = btnCopy.disabled = false;
+      setStatus(`Listo en ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
+    } catch (err) {
+      console.error(err);
+      resView.innerHTML = '<span class="empty">Error</span>';
+      setStatus("No se pudo procesar la imagen: " + (err?.message || err), true);
+    } finally {
+      progress.style.display = "none";
+      busy = false;
+    }
+  }
+
+  // Pegar desde el portapapeles (recortes de pantalla, imágenes copiadas)
+  document.addEventListener("paste", (e) => {
+    const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
+    if (item) {
+      e.preventDefault();
+      process(item.getAsFile(), "recorte");
+    } else {
+      setStatus("El portapapeles no tiene una imagen.", true);
+    }
+  });
+
+  // Elegir archivo
+  drop.addEventListener("click", () => fileInput.click());
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") fileInput.click(); });
+  fileInput.addEventListener("change", () => {
+    const f = fileInput.files[0];
+    if (f) process(f, f.name);
+    fileInput.value = "";
+  });
+
+  // Arrastrar y soltar
+  ["dragenter", "dragover"].forEach((ev) =>
+    drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) =>
+    drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => {
+    const f = e.dataTransfer.files[0];
+    if (f) process(f, f.name);
+  });
+
+  // Descargar
+  btnDownload.addEventListener("click", () => {
+    if (!resultBlob) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(resultBlob);
+    a.download = fileName + "-sin-fondo.png";
+    a.click();
+  });
+
+  // Copiar al portapapeles
+  btnCopy.addEventListener("click", async () => {
+    if (!resultBlob) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": resultBlob })]);
+      setStatus("Imagen copiada al portapapeles.");
+    } catch (err) {
+      setStatus("No se pudo copiar: " + (err?.message || err), true);
+    }
+  });
+
+  // Fondo de la vista previa
+  document.querySelectorAll(".bgpick button").forEach((b) =>
+    b.addEventListener("click", () => {
+      const bg = b.dataset.bg;
+      resView.classList.toggle("checker", bg === "checker");
+      resView.style.backgroundColor = bg === "checker" ? "" : bg;
+    }));
+
+  // Precargar el modelo en segundo plano para que la primera imagen sea más rápida
+  setStatus("Cargando el modelo…");
+  preload(config)
+    .then(() => { if (!busy) setStatus("Listo. Pegá o soltá una imagen."); progress.style.display = "none"; })
+    .catch(() => { if (!busy) setStatus("Listo. Pegá o soltá una imagen."); });
+</script>
+</body>
+</html>
